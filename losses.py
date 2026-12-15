@@ -70,6 +70,7 @@ class NoiseModelJSLoss:
         self.bin_edges = None
         self.reference_residual_pdf = None
         self.residual_bin_edges = None
+        self.noise_components = None
 
     def _generator(self, device):
         if self.seed is None:
@@ -172,8 +173,16 @@ class NoiseModelJSLoss:
         device = device if device is not None else ground_truth.device
         hu_patch = _tensor_to_hu(ground_truth.detach().to(device)).to(torch.float64)
 
-        _, _, _, rescaled_offset_final = self.generate_combined_noise_metrics(hu_patch)
+        poisson_noise, uniform_noise, combined_noise, rescaled_offset_final = self.generate_combined_noise_metrics(hu_patch)
         self.noise_patch = rescaled_offset_final.to(torch.float32)
+
+        # Noise components kept for monitoring (stats / plots)
+        self.noise_components = {
+            "poisson": (self.a, poisson_noise.to(torch.float32)),
+            "uniform": (self.b, uniform_noise.to(torch.float32)),
+            "combined": (None, combined_noise.to(torch.float32)),
+            "rescaled": (None, self.noise_patch),
+        }
 
         ref_flat = rescaled_offset_final.reshape(-1)
         common_min = float(ref_flat.min())
@@ -212,6 +221,102 @@ class NoiseModelJSLoss:
         P = _soft_histogram_torch(residual, self.residual_bin_edges)
         Q = self.reference_residual_pdf / self.reference_residual_pdf.sum()
         return _js_divergence_torch(P, Q)
+
+    # ---------------- monitoring: noise components & residual ----------------
+
+    def _active_noise_components(self):
+        """Noise components that are not zero (coefficient != 0 and non-zero values)."""
+        active = {}
+        for name, (coef, tensor) in self.noise_components.items():
+            if coef is not None and float(coef) == 0.0:
+                continue
+            if float(tensor.abs().max()) == 0.0:
+                continue
+            active[name] = tensor
+        return active
+
+    @torch.no_grad()
+    def noise_component_stats(self, prefix="noise"):
+        """mean / std / min / max of every non-zero noise component, as a flat dict for wandb."""
+        stats = {}
+        for name, t in self._active_noise_components().items():
+            vals = torch.stack([t.mean(), t.std(), t.min(), t.max()]).tolist()
+            for key, v in zip(("mean", "std", "min", "max"), vals):
+                stats[f"{prefix}/{name}_{key}"] = v
+        ref_res = self.noise_patch.reshape(-1)
+        stats[f"{prefix}/reference_residual_std"] = float((ref_res - ref_res.mean()).std())
+        return stats
+
+    @torch.no_grad()
+    def plot_noise_components(self, title="Noise components", save_path=None, show=False):
+        """Histogram of each non-zero noise component (Poisson, uniform, combined, rescaled noise-model patch)."""
+        import matplotlib.pyplot as plt
+
+        colors = {"poisson": "#5B9BD5", "uniform": "#2A9D8F", "combined": "#1F4E79", "rescaled": "#287271"}
+        titles = {"poisson": "Custom Poisson noise", "uniform": "Uniform noise",
+                  "combined": "Combined noise (a*P + b*U)", "rescaled": "Rescaled noise model"}
+        active = self._active_noise_components()
+
+        fig, axes = plt.subplots(1, len(active), figsize=(5.5 * len(active), 4.5), squeeze=False)
+        for ax, (name, t) in zip(axes[0], active.items()):
+            ax.hist(t.reshape(-1).cpu().numpy(), bins=self.bins, color=colors[name], edgecolor="none")
+            ax.set_title(titles[name])
+            ax.set_xlabel("Intensity")
+            ax.set_ylabel("Count")
+            ax.grid(alpha=0.3)
+        fig.suptitle(title)
+        fig.tight_layout()
+
+        if save_path is not None:
+            fig.savefig(save_path, dpi=150)
+        if show:
+            plt.show()
+        return fig
+
+    def _residual_hard_pdfs(self, model_output, ground_truth):
+        """Hard-histogram PDFs of the zero-mean residual (GT - SIREN) and the zero-mean noise-model patch."""
+        residual = self._model_offset(ground_truth.detach()) - self._model_offset(model_output.detach())
+        residual = residual - residual.mean()
+        ref = self.noise_patch.reshape(-1)
+        ref = ref - ref.mean()
+        common_min = float(torch.minimum(residual.min(), ref.min()))
+        common_max = float(torch.maximum(residual.max(), ref.max()))
+        if common_max - common_min < 1e-8:
+            common_max = common_min + 1.0
+        P, bin_edges = self.compute_pdf(residual, bins=self.bins, data_range=(common_min, common_max))
+        Q, _ = self.compute_pdf(ref, bins=self.bins, data_range=(common_min, common_max))
+        return P, Q, bin_edges
+
+    @torch.no_grad()
+    def residual_js_hard(self, model_output, ground_truth):
+        """Non-differentiable hard-histogram residual JS (for logging)."""
+        P, Q, _ = self._residual_hard_pdfs(model_output, ground_truth)
+        return _js_divergence_torch(P, Q)
+
+    @torch.no_grad()
+    def plot_residual_pdf_comparison(self, model_output, ground_truth, title="Residual PDF", save_path=None, show=False):
+        """Residual (GT - SIREN) PDF vs. noise-model PDF, both zero-mean, annotated with the residual JS."""
+        import matplotlib.pyplot as plt
+
+        P, Q, bin_edges = self._residual_hard_pdfs(model_output, ground_truth)
+        js = float(_js_divergence_torch(P, Q))
+        bin_centers = ((bin_edges[:-1] + bin_edges[1:]) / 2).cpu()
+
+        fig = plt.figure(figsize=(8, 5))
+        plt.plot(bin_centers, P.cpu(), label="Residual (GT - SIREN) PDF", color="#1F4E79", linewidth=1)
+        plt.plot(bin_centers, Q.cpu(), label="Noise model PDF (zero-mean)", color="#287271", linewidth=1)
+        plt.xlabel("Residual intensity")
+        plt.ylabel("Probability")
+        plt.title(f"{title} (residual JS = {js:.6f})")
+        plt.legend()
+        plt.grid(alpha=0.3)
+        plt.tight_layout()
+
+        if save_path is not None:
+            fig.savefig(save_path, dpi=150)
+        if show:
+            plt.show()
+        return fig
 
     def _hard_pdfs(self, model_output):
         """Hard-histogram PDFs of the SIREN patch and noise-model patch on a common range."""

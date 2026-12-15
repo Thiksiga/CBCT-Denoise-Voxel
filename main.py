@@ -50,7 +50,7 @@ config={
 "learning_rate": 1e-5,
 "optimizer": "Adam",
 "loss_mse_weight": 1.0,
-"loss_residual_noise_js_weight": 0.001,
+"loss_residual_noise_js_weight": 1.0,
 "noise_model_a": 1.0,
 "noise_model_b": 0.001,
 "noise_model_bins": 100,
@@ -254,6 +254,15 @@ def main():
         patch_noise = NoiseModelJSLoss(a=cfg.noise_model_a, b=cfg.noise_model_b, seed=cfg.noise_model_seed + patch_idx, bins=cfg.noise_model_bins)
         patch_noise.setup_patch(ground_truth[0].view(H, D, W))
 
+        # Monitor every non-zero noise component of this patch (stats for all patches, plots for selected ones)
+        patch_start_step = patch_idx * cfg.total_steps
+        noise_log = patch_noise.noise_component_stats()
+        if patch_idx in snapshot_patch_set and cfg.activation_snapshot_log_js:
+            fig = patch_noise.plot_noise_components(title=f"Patch {patch_idx} noise components")
+            noise_log[f"noise_plots/patch_{patch_idx:04d}_components"] = wandb.Image(fig)
+            plt.close(fig)
+        wandb.log(noise_log, step=patch_start_step)
+
         for step in range(cfg.total_steps):
             model_output, coords = img_siren(model_input)
 
@@ -269,8 +278,8 @@ def main():
                 log_all_neuron_activations_wandb(attribution, patch_idx, step, global_step, (H, D, W), activation_neuron_ids, cfg.activation_slice_axis, cfg.activation_slice_idx, cfg.hidden_features, cfg.activation_maps_dir)
 
                 if cfg.activation_snapshot_log_js:
-                    fig = patch_noise.plot_pdf_comparison(model_output.detach(), title=f"Patch {patch_idx} step {step}")
-                    wandb.log({f"js_pdf/patch_{patch_idx:04d}": wandb.Image(fig)}, step=global_step)
+                    fig = patch_noise.plot_residual_pdf_comparison(model_output.detach(), ground_truth, title=f"Patch {patch_idx} step {step}")
+                    wandb.log({f"residual_pdf/patch_{patch_idx:04d}": wandb.Image(fig)}, step=global_step)
                     plt.close(fig)
 
             hw_metrics = get_hardware_metrics(cfg.gpu_device_index)
@@ -288,9 +297,13 @@ def main():
 
             log_dict = {
                 "train/loss": loss.item(),
-                "train/mse": mse_loss.item(),
                 "train/residual_js": residual_noise_js_loss.item(),
+                "train/residual_js_weighted": (cfg.loss_residual_noise_js_weight * residual_noise_js_loss).item(),
+                "train/mse": mse_loss.item(),
+                "train/mse_weighted": (cfg.loss_mse_weight * mse_loss).item(),
             }
+            if step % cfg.steps_til_summary == 0:
+                log_dict["metrics/residual_js_hard"] = patch_noise.residual_js_hard(model_output, ground_truth).item()
             log_dict.update(collect_omega_metrics(img_siren, tracked_omega_layer_idx))
             wandb.log(log_dict, step=global_step)
 
