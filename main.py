@@ -243,7 +243,7 @@ def main():
     global_start = time.perf_counter()
     processes_patches = []
 
-    
+    print(f"Loss = {cfg.loss_mse_weight}*MSE + {cfg.loss_grad_weight}*grad + {cfg.loss_tv_weight}*TV + {cfg.loss_residual_noise_js_weight}*residual_JS", flush=True)
 
     for patch_idx, img_patch in enumerate(patches):
         patch = img_patch['patch']
@@ -309,7 +309,9 @@ def main():
             log_dict = {
                 "train/loss": loss.item(),
                 "train/grad": gradient_loss.item(),
+                "train/grad_weighted": (cfg.loss_grad_weight * gradient_loss).item(),
                 "train/tv": tv_loss.item(),
+                "train/tv_weighted": (cfg.loss_tv_weight * tv_loss).item(),
                 "train/residual_js": residual_noise_js_loss.item(),
                 "train/residual_js_weighted": (cfg.loss_residual_noise_js_weight * residual_noise_js_loss).item(),
                 "train/mse": mse_loss.item(),
