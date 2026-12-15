@@ -51,7 +51,7 @@ config={
 "optimizer": "Adam",
 "loss_mse_weight": 1.0,
 "loss_grad_weight": 1.0,
-"loss_tv_weight": 1e-5,
+"loss_tv_weight": 0, #1e-5,
 "loss_residual_noise_js_weight": 1.0,
 "noise_model_a": 1.0,
 "noise_model_b": 0.001,
