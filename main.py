@@ -28,7 +28,7 @@ _DEFAULT_INPUT = r"/projects1/Toothfairy/ToothFairy_Dataset/Dataset/Dataset/P10/
 # API key is read from the WANDB_API_KEY environment variable; never hardcode it.
 if not os.environ.get("WANDB_API_KEY"):
     raise SystemExit("WANDB_API_KEY is not set. Run: export WANDB_API_KEY=<key from https://wandb.ai/authorize>")
-wandb.login(relogin=True)
+wandb.login(key=os.environ["WANDB_API_KEY"], relogin=True)
 
 # -----------------------------------------------------------------------------
 # Configuration and Hardware Tracking
