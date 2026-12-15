@@ -58,11 +58,10 @@ except ImportError:
 _NVML_INITIALIZED = False
 
 # W&B account: thiksigar (thiksigar-university-of-peradeniya)
-WANDB_API_KEY = (
-    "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"
-)
-os.environ["WANDB_API_KEY"] = WANDB_API_KEY
-wandb.login(key=WANDB_API_KEY, relogin=True)
+# API key is read from the WANDB_API_KEY environment variable (or a prior `wandb login`); never hardcode it.
+if not os.environ.get("WANDB_API_KEY"):
+    raise SystemExit("WANDB_API_KEY is not set. Run: export WANDB_API_KEY=<key from https://wandb.ai/authorize>")
+wandb.login(relogin=True)
 
 _DEFAULT_INPUT = r"/projects1/Toothfairy/ToothFairy_Dataset/Dataset/Dataset/P10/data.npy"
 
