@@ -14,7 +14,7 @@ from captum.attr import LayerActivation
 # Local module imports
 from models import Siren, get_sine_layers, pick_tracked_omega_layer, collect_omega_metrics, collect_initial_omega_values
 from image_processing import extract_patches_monai, reconstruct_patches_monai, img_normalisation, ImageFitting
-from losses import NoiseModelJSLoss
+from losses import tv_loss_3d, NoiseModelJSLoss
 
 try:
     import pynvml
@@ -35,7 +35,7 @@ wandb.login(key=os.environ["WANDB_API_KEY"], relogin=True)
 # -----------------------------------------------------------------------------
 wandb.init(
 project="zero-shot-inr",
-name=f"SIREN_zero_shot_2_MSE_residualJS_{os.path.splitext(os.path.basename(_DEFAULT_INPUT))[0]}",
+name=f"SIREN_zero_shot_2_MSE_grad_TV_residualJS_{os.path.splitext(os.path.basename(_DEFAULT_INPUT))[0]}",
 config={
 "architecturesere": "SIREN",
 "training_mode": "zero_shot",
@@ -50,7 +50,9 @@ config={
 "learning_rate": 1e-5,
 "optimizer": "Adam",
 "loss_mse_weight": 1.0,
-"loss_residual_noise_js_weight": 0.001,
+"loss_grad_weight": 1.0,
+"loss_tv_weight": 1e-5,
+"loss_residual_noise_js_weight": 1.0,
 "noise_model_a": 1.0,
 "noise_model_b": 0.001,
 "noise_model_bins": 100,
@@ -257,10 +259,19 @@ def main():
         for step in range(cfg.total_steps):
             model_output, coords = img_siren(model_input)
 
+            output_vol = model_output[0].view(H, D, W)
+            gt_vol = ground_truth[0].view(H, D, W)
+
+            gradient_model = torch.stack(torch.gradient(output_vol, spacing=1), dim=0)
+            gradient_gt = torch.stack(torch.gradient(gt_vol, spacing=1), dim=0)
+            grad_diff_mag = torch.sqrt(torch.sum((gradient_model - gradient_gt) ** 2, dim=0) + 1e-8)
+
+            gradient_loss = grad_diff_mag.mean()
             mse_loss = ((model_output - ground_truth) ** 2).mean()
+            tv_loss = tv_loss_3d(output_vol)
             residual_noise_js_loss = patch_noise.residual_js_loss(model_output, ground_truth)
 
-            loss = cfg.loss_mse_weight * mse_loss + cfg.loss_residual_noise_js_weight * residual_noise_js_loss
+            loss = (cfg.loss_mse_weight * mse_loss + cfg.loss_grad_weight * gradient_loss + cfg.loss_tv_weight * tv_loss + cfg.loss_residual_noise_js_weight * residual_noise_js_loss)
 
             global_step = patch_idx * cfg.total_steps + step
 
@@ -289,6 +300,8 @@ def main():
             log_dict = {
                 "train/loss": loss.item(),
                 "train/mse": mse_loss.item(),
+                "train/grad": gradient_loss.item(),
+                "train/tv": tv_loss.item(),
                 "train/residual_js": residual_noise_js_loss.item(),
             }
             log_dict.update(collect_omega_metrics(img_siren, tracked_omega_layer_idx))
