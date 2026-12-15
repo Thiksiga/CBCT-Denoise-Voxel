@@ -1,0 +1,23 @@
+# Core
+torch>=2.15.0
+torchvision>=0.29.2
+numpy>=2.4.6
+
+# Data / patching / metrics
+monai
+scikit-image
+pillow>=12.2.0
+scipy>=1.18.1            # used by noise_model.py and the legacy script
+
+# Interpretability (activation maps)
+captum
+
+# Tracking / plotting / system monitoring
+wandb>=0.27.0
+matplotlib>=3.11.2
+psutil>=7.2.2
+nvidia-ml-py             # optional: provides pynvml for GPU metrics
+
+# Legacy script only (zero_shot_inr_approach_wnb_trainableOmega.py); not needed by main.py
+# lpips
+# brisque
