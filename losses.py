@@ -132,6 +132,12 @@ class NoiseModelJSLoss:
         rescaled = combined_log
         rescaled_offset = rescaled - rescaled.min()
 
+        # Degenerate (constant) patch, e.g. pure air/padding: the min-max rescale would divide by zero (NaN).
+        # Return a flat patch at l_b instead.
+        if float(rescaled_offset.max() - rescaled_offset.min()) < 1e-12:
+            flat = torch.full_like(rescaled_offset, float(l_b))
+            return combined_log, rescaled, flat
+
         rescaled_offset_final = (
             rescaled_offset *
             ((u_b - l_b) / (rescaled_offset.max() - rescaled_offset.min()))
