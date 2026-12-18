@@ -51,10 +51,10 @@ config={
 "optimizer": "Adam",
 "loss_mse_weight": 1.0,
 "loss_grad_weight": 1.0,
-"loss_tv_weight": 0, #1e-5,
-"loss_residual_noise_js_weight": 1.0,
+"loss_tv_weight": 1.0, #1e-5,
+"loss_residual_noise_js_weight": 0,
 "noise_model_a": 1.0,
-"noise_model_b": 0.001,
+"noise_model_b": 0.01,
 "noise_model_bins": 100,
 "noise_model_seed": 42,
 "total_steps": 50,
@@ -77,12 +77,6 @@ config={
 },
 )
 cfg = wandb.config
-
-# Name the run and record "loss_function" from the loss terms that are actually active (weight != 0)
-_LOSS_TERMS = (("MSE", "loss_mse_weight"), ("grad", "loss_grad_weight"), ("TV", "loss_tv_weight"), ("residualJS", "loss_residual_noise_js_weight"))
-ACTIVE_LOSS_TERMS = [label for label, key in _LOSS_TERMS if float(cfg[key]) != 0.0]
-wandb.config.update({"loss_function": "+".join(ACTIVE_LOSS_TERMS)}, allow_val_change=True)
-wandb.run.name = f"SIREN_{'_'.join(ACTIVE_LOSS_TERMS)}_{os.path.splitext(os.path.basename(_DEFAULT_INPUT))[0]}"
 
 def build_optimizer(model, optimizer_name: str, learning_rate: float):
     name = optimizer_name.lower()
