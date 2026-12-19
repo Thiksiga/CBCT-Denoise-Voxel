@@ -49,7 +49,8 @@ config={
 "stride": [16, 16, 16],
 "learning_rate": 1e-5,
 "optimizer": "Adam",
-"loss_mse_weight": 1.0,
+"loss_mse_weight": 0,
+"loss_mae_weight": 1.0,
 "loss_grad_weight": 1.0,
 "loss_tv_weight": 1.0, #1e-5,
 "loss_residual_noise_js_weight": 1.0,
@@ -277,10 +278,11 @@ def main():
 
             gradient_loss = grad_diff_mag.mean()
             mse_loss = ((model_output - ground_truth) ** 2).mean()
+            mae_loss = (abs(model_output-ground_truth)).mean()
             tv_loss = tv_loss_3d(output_vol)
             residual_noise_js_loss = patch_noise.residual_js_loss(model_output, ground_truth)
 
-            loss = (cfg.loss_mse_weight * mse_loss + cfg.loss_grad_weight * gradient_loss + cfg.loss_tv_weight * tv_loss + cfg.loss_residual_noise_js_weight * residual_noise_js_loss)
+            loss = (cfg.loss_mse_weight * mse_loss + cfg.loss_mae_weight * mae_loss + cfg.loss_grad_weight * gradient_loss + cfg.loss_tv_weight * tv_loss + cfg.loss_residual_noise_js_weight * residual_noise_js_loss)
 
             global_step = patch_idx * cfg.total_steps + step
 
